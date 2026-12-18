@@ -2,11 +2,21 @@ import AppKit
 import NativeLaunchpad
 
 @MainActor
-final class AppDelegate: NativeHost {
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    lazy var host: NSObject & LauncherHost = {
+        let matchingItems: (String) -> [URL] = { [unowned self] query in
+            searchModel.matchingItems(query).map(\.url)
+        }
+        switch LauncherImplementation.current {
+        case .dock: return LegacyHost(matchingItems: matchingItems)
+        case .standalone: return StandaloneHost(matchingItems: matchingItems)
+        }
+    }()
     private var hotKeyManager: GlobalHotKeyManager?
     private var applicationDirectoryMonitor: ApplicationDirectoryMonitor?
     private var runningApplicationMonitor: RunningApplicationMonitor?
     private var applicationReloadTask: Task<Void, Never>?
+    private var changedApplications = Set<URL>()
     private var controllerNavigation: GameControllerNavigation?
     private var controllerVisibility: NSKeyValueObservation?
     private var itemObservation: NSKeyValueObservation?
@@ -16,9 +26,9 @@ final class AppDelegate: NativeHost {
     private var searchModel = QuickSearchModel(items: [])
     private var searchIndexTask: Task<Void, Never>?
 
-    override func applicationDidFinishLaunching(_ notification: Notification) {
-        if !verifying {
-            showOnlyOnMainScreen = DisplaySettings.load().showOnlyOnMainScreen
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if !host.verifying {
+            host.showOnlyOnMainScreen = DisplaySettings.load().showOnlyOnMainScreen
             SettingsWindowController.restoreApplicationIcon()
             if Bundle.main.bundleURL.pathExtension == "app" {
                 do {
@@ -31,20 +41,20 @@ final class AppDelegate: NativeHost {
                     return
                 }
             }
+            applicationDirectoryMonitor = ApplicationDirectoryMonitor(urls: ApplicationScanner.applicationRoots()) { [weak self] items in
+                Task { @MainActor in self?.scheduleApplicationReload(items) }
+            }
+            applicationDirectoryMonitor?.start()
         }
 
-        super.applicationDidFinishLaunching(notification)
-        guard !verifying else { return }
+        host.applicationDidFinishLaunching?(notification)
+        guard !host.verifying else { return }
         let navigation = GameControllerNavigation { [weak self] keyCode, pressed, repeated in
-            self?.handleControllerKey(keyCode, pressed: pressed, repeated: repeated)
+            self?.host.handleControllerKey(keyCode, pressed: pressed, repeated: repeated)
         }
         controllerNavigation = navigation
         navigation.start()
-        controllerVisibility = observe(\.wantsLauncherVisible, options: [.initial, .new]) { [weak navigation] host, _ in
-            MainActor.assumeIsolated {
-                navigation?.setActive(host.wantsLauncherVisible)
-            }
-        }
+        observeHost(navigation: navigation)
         do {
             hotKeyManager = try GlobalHotKeyManager(
                 onToggle: { [weak self] in self?.handleLauncherShortcut() },
@@ -67,21 +77,43 @@ final class AppDelegate: NativeHost {
                 NSAlert(error: error).runModal()
             }
         }
-        itemObservation = observe(\.items, options: [.initial, .new]) { [weak self] host, _ in
-            MainActor.assumeIsolated { self?.updateSearchIndex(host.items) }
-        }
-        iconDidLoad = { [weak self] url in
+        host.iconDidLoad = { [weak self] url in
             MainActor.assumeIsolated { self?.quickSearch?.refreshIcon(for: url) }
         }
-        applicationDirectoryMonitor = ApplicationDirectoryMonitor(urls: ApplicationScanner.applicationRoots()) { [weak self] in
-            Task { @MainActor in self?.scheduleApplicationReload() }
-        }
-        applicationDirectoryMonitor?.start()
     }
 
-    override func applicationWillTerminate(_ notification: Notification) {
+    private func observeHost(navigation: GameControllerNavigation) {
+        let visibilityChanged: @MainActor () -> Void = { [weak self, weak navigation] in
+            guard let self else { return }
+            navigation?.setActive(host.wantsLauncherVisible)
+        }
+        let itemsChanged: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            updateSearchIndex(host.items)
+        }
+        switch LauncherImplementation.current {
+        case .dock:
+            let host = host as! NativeHost
+            controllerVisibility = host.observe(\.wantsLauncherVisible, options: [.initial, .new]) { _, _ in
+                MainActor.assumeIsolated { visibilityChanged() }
+            }
+            itemObservation = host.observe(\.items, options: [.initial, .new]) { _, _ in
+                MainActor.assumeIsolated { itemsChanged() }
+            }
+        case .standalone:
+            let host = host as! StandaloneHost
+            controllerVisibility = host.observe(\.wantsLauncherVisible, options: [.initial, .new]) { _, _ in
+                MainActor.assumeIsolated { visibilityChanged() }
+            }
+            itemObservation = host.observe(\.items, options: [.initial, .new]) { _, _ in
+                MainActor.assumeIsolated { itemsChanged() }
+            }
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
         itemObservation?.invalidate()
-        iconDidLoad = nil
+        host.iconDidLoad = nil
         quickSearch?.hide()
         settingsController?.close()
         controllerVisibility?.invalidate()
@@ -93,18 +125,33 @@ final class AppDelegate: NativeHost {
         applicationDirectoryMonitor?.stop()
         runningApplicationMonitor?.stop()
         hotKeyManager?.stop()
-        super.applicationWillTerminate(notification)
+        host.applicationWillTerminate?(notification)
     }
 
-    override func showLauncher() {
+    private func showLauncher() {
         quickSearch?.hide()
         settingsController?.window?.orderOut(nil)
-        super.showLauncher()
+        host.showLauncher()
     }
 
-    override func matchingItems(for query: String) -> [URL] {
-        if verifying { return super.matchingItems(for: query) }
-        return searchModel.matchingItems(query).map(\.url)
+    func applicationDidResignActive(_ notification: Notification) {
+        host.applicationDidResignActive?(notification)
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        host.applicationDidBecomeActive?(notification)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if host.wantsLauncherVisible { host.hideLauncher() }
+        else { showLauncher() }
+        return false
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        host.applicationDockMenu?(sender)
     }
 
     private func updateSearchIndex(_ urls: [URL]) {
@@ -116,18 +163,18 @@ final class AppDelegate: NativeHost {
             guard !Task.isCancelled, let self else { return }
             searchModel = model
             quickSearch?.updateIndex(model)
-            refreshSearchResults()
+            host.refreshSearchResults()
         }
     }
 
     @objc func openSettings(_ sender: Any?) {
-        guard !verifying else { return }
-        hideLauncherImmediately()
+        guard !host.verifying else { return }
+        host.hideLauncherImmediately()
         quickSearch?.hide()
         if settingsController == nil {
             settingsController = SettingsWindowController(
-                onBackgroundChange: { [weak self] in self?.refreshBackground() },
-                onAnimationsChange: { [weak self] in self?.applyAnimationSettings() },
+                onBackgroundChange: { [weak self] in self?.host.refreshBackground() },
+                onAnimationsChange: { [weak self] in self?.host.applyAnimationSettings() },
                 onSearchChange: { [weak self] enabled, keyCode, modifiers in
                     if !enabled {
                         try self?.hotKeyManager?.applySearchSettings(ShortcutSettings(isEnabled: false, keyCode: keyCode, modifiers: modifiers))
@@ -142,18 +189,18 @@ final class AppDelegate: NativeHost {
                     try manager.applySearchSettings(ShortcutSettings(isEnabled: enabled, keyCode: keyCode, modifiers: modifiers))
                 },
                 onAutoArrange: { [weak self] in self?.buildArrangement(nil) },
-                onSavedPresets: { [unowned self] in try self.savedPresets() },
-                onSavePreset: { [unowned self] title in try self.saveCurrentLayoutAs(title) }
+                onSavedPresets: { [unowned self] in try self.host.savedPresets() },
+                onSavePreset: { [unowned self] title in try self.host.saveCurrentLayoutAs(title) }
             )
         }
         settingsController?.show()
     }
 
     @objc func buildArrangement(_ sender: Any?) {
-        guard !verifying, autoArrangeTask == nil else { return }
+        guard !host.verifying, autoArrangeTask == nil else { return }
         do {
             let settings = try AutoArrangeSettings.load()
-            let urls = items
+            let urls = host.items
             autoArrangeTask = Task { [weak self] in
                 defer { self?.autoArrangeTask = nil }
                 let groups: [AutoArrangeGroup]
@@ -167,7 +214,7 @@ final class AppDelegate: NativeHost {
                 }
                 guard !Task.isCancelled, let self else { return }
                 do {
-                    try arrangeItems({ layout in
+                    try host.arrangeItems({ layout in
                         AutoArrange.arrange(layout, settings: settings, groups: groups)
                     }, forPreset: settings.selectedPresetID)
                 } catch {
@@ -184,10 +231,10 @@ final class AppDelegate: NativeHost {
         guard settings.isEnabled else { return }
         let label = UserDefaults.standard.string(forKey: "search.keyLabel") ?? settings.keyLabel
         if settingsController?.captureRegisteredShortcut(keyCode: settings.keyCode, modifiers: settings.modifiers, label: label) == true { return }
-        hideLauncherImmediately()
+        host.hideLauncherImmediately()
         settingsController?.window?.orderOut(nil)
         if quickSearch == nil {
-            quickSearch = QuickSearchController(model: searchModel, iconProvider: { [weak self] url in self?.icon(forItem: url) })
+            quickSearch = QuickSearchController(model: searchModel, iconProvider: { [weak self] url in self?.host.icon(forItem: url) })
         }
         quickSearch?.toggle()
     }
@@ -195,18 +242,24 @@ final class AppDelegate: NativeHost {
     private func handleLauncherShortcut() {
         let settings = ShortcutSettings.load()
         if settingsController?.captureRegisteredShortcut(keyCode: settings.keyCode, modifiers: settings.modifiers, label: settings.keyLabel) == true { return }
-        toggleLauncher()
+        if host.wantsLauncherVisible { host.hideLauncher() }
+        else { showLauncher() }
     }
 
-    private func scheduleApplicationReload() {
+    private func scheduleApplicationReload(_ changedItems: [URL]) {
+        changedApplications.formUnion(changedItems)
         applicationReloadTask?.cancel()
         applicationReloadTask = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(900)) } catch { return }
             let items = await Task.detached(priority: .utility) {
                 ApplicationScanner.scan().map(\.url)
             }.value
-            guard !Task.isCancelled else { return }
-            self?.reloadItems(items)
+            guard !Task.isCancelled, let self else { return }
+            if let host = host as? StandaloneHost {
+                host.invalidateIcons(for: changedApplications)
+            }
+            changedApplications.removeAll(keepingCapacity: true)
+            host.reloadItems(items)
         }
     }
 }
@@ -218,17 +271,19 @@ private enum LauncheerApp {
 
     static func main() {
         if CommandLine.arguments.contains("--check-compatibility") {
-            var nativeError: NSError?
-            guard NativeInitializeDock(&nativeError) else {
-                FileHandle.standardError.write(Data("\(nativeError!.localizedDescription)\n".utf8))
+            let implementation = LauncherImplementation.current
+            do { try implementation.checkCompatibility() }
+            catch {
+                FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
                 exit(1)
             }
-            print("Native Launchpad compatibility check passed on macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+            print("Launcher startup check passed: \(implementation.rawValue) on macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
             return
         }
         let application = NSApplication.shared
         application.setActivationPolicy(.regular)
-        let host = AppDelegate()
+        let coordinator = AppDelegate()
+        let host = coordinator.host
         let verifyAll = CommandLine.arguments.contains("--verify-all")
         host.verifying = verifyAll || CommandLine.arguments.contains("--verify")
         host.automatedVerification = host.verifying
@@ -238,8 +293,8 @@ private enum LauncheerApp {
         let scanStarted = ProcessInfo.processInfo.systemUptime
         host.items = ApplicationScanner.scan(roots: roots).map(\.url)
         NSLog("Application scan: %.1f ms; %ld apps", (ProcessInfo.processInfo.systemUptime - scanStarted) * 1000, host.items.count)
-        delegate = host
-        application.delegate = host
+        delegate = coordinator
+        application.delegate = coordinator
 
         let menu = NSMenu()
         let item = NSMenuItem()

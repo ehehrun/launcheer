@@ -23,6 +23,7 @@ struct ApplicationScannerTests {
         }
         let apps = ApplicationScanner.scan(roots: [root])
         let app = try #require(apps.first)
+        #expect(ApplicationScanner.iconIsReady(at: app.url))
         #expect(requests == 0)
         #expect(app.icon === image)
         #expect(requests == 1)
@@ -59,9 +60,10 @@ struct ApplicationScannerTests {
         try FileManager.default.createDirectory(at: applications, withIntermediateDirectories: true)
         try makeApp(at: target)
         try FileManager.default.createSymbolicLink(at: applications.appendingPathComponent("Linked.app"), withDestinationURL: target)
+        try FileManager.default.createSymbolicLink(at: applications.appendingPathComponent("SecondLinked.app"), withDestinationURL: target)
         try FileManager.default.createSymbolicLink(at: applications.appendingPathComponent("Broken.app"), withDestinationURL: root.appendingPathComponent("Missing.app"))
 
-        let apps = ApplicationScanner.scan(roots: [applications, target.deletingLastPathComponent()])
+        let apps = ApplicationScanner.scan(roots: [applications])
         #expect(apps.count == 1)
         #expect(apps.first?.url == target.resolvingSymlinksInPath().standardizedFileURL)
     }
@@ -76,6 +78,95 @@ struct ApplicationScannerTests {
         try makeApp(at: root.appendingPathComponent("Uninstaller.app"))
         let apps = ApplicationScanner.scan(roots: [root])
         #expect(apps.map(\.name) == ["Parent"])
+    }
+
+    @Test @MainActor func iconReadinessTracksAnInstallationAfterBundleMetadataWasRead() throws {
+        #expect(NSApp == nil)
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = root.appendingPathComponent("Installing.app")
+        try FileManager.default.createDirectory(at: app.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        let cachedBundle = try #require(Bundle(url: app))
+        _ = cachedBundle.infoDictionary
+        #expect(!ApplicationScanner.iconIsReady(at: app))
+
+        try makeApp(at: app, info: ["CFBundleIconFile": "InstallingIcon"])
+        #expect(!ApplicationScanner.iconIsReady(at: app))
+
+        try copyIcon(to: app.appendingPathComponent("Contents/Resources/InstallingIcon.icns"))
+        #expect(ApplicationScanner.iconIsReady(at: app))
+        #expect(NSApp == nil)
+        withExtendedLifetime(cachedBundle) {}
+    }
+
+    @Test(arguments: [("Icon", "Icon.icns"), ("Icon.icns", "Icon.icns")])
+    @MainActor func iconReadinessUsesTheDeclaredResourceName(filename: String, resource: String) throws {
+        #expect(NSApp == nil)
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = root.appendingPathComponent("Named.app")
+        try makeApp(at: app, info: ["CFBundleIconFile": filename])
+        #expect(!ApplicationScanner.iconIsReady(at: app))
+
+        try copyIcon(to: app.appendingPathComponent("Contents/Resources/Unrelated.icns"))
+        #expect(!ApplicationScanner.iconIsReady(at: app))
+        try copyIcon(to: app.appendingPathComponent("Contents/Resources/" + resource))
+
+        #expect(ApplicationScanner.iconIsReady(at: app))
+        #expect(NSApp == nil)
+    }
+
+    @Test @MainActor func anAssetCatalogMustArriveBeforeItsDeclaredIconIsReady() throws {
+        #expect(NSApp == nil)
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = root.appendingPathComponent("Catalog.app")
+        try makeApp(at: app, info: ["CFBundleIconName": "AppIcon"])
+        #expect(!ApplicationScanner.iconIsReady(at: app))
+
+        let resources = app.appendingPathComponent("Contents/Resources")
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        try Data([1]).write(to: resources.appendingPathComponent("Assets.car"))
+
+        #expect(ApplicationScanner.iconIsReady(at: app))
+        #expect(NSApp == nil)
+    }
+
+    @Test @MainActor func anApplicationWithoutAnIconDeclarationMayUseTheSystemDefault() throws {
+        #expect(NSApp == nil)
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = root.appendingPathComponent("Default.app")
+        try makeApp(at: app)
+
+        #expect(ApplicationScanner.iconIsReady(at: app))
+        #expect(NSApp == nil)
+    }
+
+    @Test(arguments: ["file", "catalog"])
+    @MainActor func eitherDeclaredIconRepresentationCanFinishFirst(resource: String) throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = root.appendingPathComponent("Both.app")
+        try makeApp(at: app, info: ["CFBundleIconFile": "AppIcon", "CFBundleIconName": "AppIcon"])
+        #expect(!ApplicationScanner.iconIsReady(at: app))
+        let resources = app.appendingPathComponent("Contents/Resources")
+        if resource == "file" {
+            try copyIcon(to: resources.appendingPathComponent("AppIcon.icns"))
+        } else {
+            try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+            try Data([1]).write(to: resources.appendingPathComponent("Assets.car"))
+        }
+        #expect(ApplicationScanner.iconIsReady(at: app))
+        #expect(NSApp == nil)
+    }
+
+    private func copyIcon(to url: URL) throws {
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources/Launcheer.icns")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: source, to: url)
     }
 
     private func temporaryRoot() throws -> URL {

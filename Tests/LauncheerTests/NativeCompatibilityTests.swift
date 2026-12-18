@@ -7,7 +7,9 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct NativeCompatibilityTests {
-    @Test func runtimeInitializerMatchesIndependentInspectionOfTheInstalledDock() throws {
+    @Test(.enabled(if: ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 26,
+                   "The Dock preference initializer is used only on macOS 26."))
+    func runtimeInitializerMatchesIndependentInspectionOfTheInstalledDock() throws {
         let application = NSApp
         let image = dlopen("/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock", RTLD_LAZY | RTLD_LOCAL)
         try #require(image != nil)
@@ -52,7 +54,9 @@ struct NativeCompatibilityTests {
         #expect(NSApp === application)
     }
 
-    @Test func nativePreferencesCanBeInitializedRepeatedlyWithoutCreatingAnApplication() throws {
+    @Test(.enabled(if: ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 26,
+                   "Native Dock preferences are used only on macOS 26."))
+    func nativePreferencesCanBeInitializedRepeatedlyWithoutCreatingAnApplication() throws {
         let application = NSApp
         for _ in 0..<3 {
             var error: NSError?

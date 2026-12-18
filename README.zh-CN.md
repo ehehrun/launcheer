@@ -4,11 +4,11 @@
 
 Launcheer 为 Mac 带回熟悉的启动台体验：全屏应用网格、文件夹、触控板翻页和快速应用搜索。你可以用鼠标、键盘，或 macOS 已识别的手柄选择并启动应用。
 
-**需要 macOS 26.0 或以上版本、Apple Silicon。** 支持的系统版本共用同一个安装包，启动时检查本机原生组件是否兼容。
+**需要 macOS 26 或更新版本及 Apple Silicon。** 同一个安装包按系统版本自动选择：macOS 26 保留 Dock 原生实现，macOS 27 及以上使用独立 AppKit 实现。后续系统版本仍需实际验证。
 
 ![Launcheer 应用网格](assets/launcheer-preview.png)
 
-*Launcheer 应用网格。*
+*使用 macOS 26 原生实现的 Launcheer 应用网格。*
 
 ## 功能一览
 
@@ -83,7 +83,9 @@ PKG 未签名，内含 ad-hoc 签名的 App，未经过 Apple 公证。首次下
 
 ### 支持所有 Mac 和 macOS 版本吗？
 
-Launcheer 面向 **macOS 26.0 及以上的 Apple Silicon Mac**，不同系统版本共用同一个安装包。启动时检查并初始化本机原生组件，不再要求与构建机的 Dock 版本一致。同一份 GitHub 构建产物已在 **macOS 26.2 与 26.6.2** 通过无界面原生组件兼容检查；这不代表所有系统版本或完整界面交互均已验证。不支持 Intel。系统缺少所需组件时，会明确提示不兼容。
+Launcheer 最低部署目标为 **macOS 26.0，支持 Apple Silicon**。macOS 26 原生路径已使用同一份 GitHub 构建产物在 **macOS 26.2 与 26.6.2** 通过无界面原生组件兼容检查。不支持 Intel。
+
+macOS 27 的 Dock 已移除旧启动台内核，因此 Launcheer 在 macOS 27 及以上使用独立 AppKit 界面，不加载该内核。版本选择和成品无界面启动检查已在 **macOS 27.2.1** 通过。这条路径尚未进行可视化检查；无界面检查不能证明外观、交互或帧率表现，也不保证所有后续 macOS 版本均兼容。
 
 ### 背景为什么与桌面不同？
 

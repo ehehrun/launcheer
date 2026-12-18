@@ -42,6 +42,20 @@ enum ApplicationScanner {
         return appsByKey.values.sorted(by: sortByAddedDate)
     }
 
+    static func iconIsReady(at url: URL) -> Bool {
+        guard let info = CFBundleCopyInfoDictionaryForURL(url as CFURL) as? [String: Any], !info.isEmpty else { return false }
+        let resources = url.appendingPathComponent("Contents/Resources")
+        var paths: [String] = []
+        if let icon = info["CFBundleIconFile"] as? String, !icon.isEmpty {
+            let filename = (icon as NSString).pathExtension.isEmpty ? icon + ".icns" : icon
+            paths.append(resources.appendingPathComponent(filename).path)
+        }
+        if let name = info["CFBundleIconName"] as? String, !name.isEmpty {
+            paths.append(resources.appendingPathComponent("Assets.car").path)
+        }
+        return paths.isEmpty || paths.contains { FileManager.default.fileExists(atPath: $0) }
+    }
+
     static func applicationRoots() -> [URL] {
         let roots: [URL] = [
             URL(fileURLWithPath: "/Applications"),
@@ -102,8 +116,8 @@ enum ApplicationScanner {
     }
 
     private static func shouldSkipApp(at url: URL) -> Bool {
-        if let resourceValues = try? url.resourceValues(forKeys: [.isAliasFileKey]) {
-            if resourceValues.isAliasFile == true {
+        if let resourceValues = try? url.resourceValues(forKeys: [.isAliasFileKey, .isSymbolicLinkKey]) {
+            if resourceValues.isAliasFile == true && resourceValues.isSymbolicLink != true {
                 return true
             }
         }

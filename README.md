@@ -4,11 +4,11 @@
 
 Launcheer brings the familiar Launchpad experience to your Mac: a full-screen app grid, folders, trackpad paging, and quick app search. Open apps with a mouse, keyboard, or a game controller recognized by macOS.
 
-**Requires macOS 26.0 or later and Apple Silicon.** One installer is used across supported macOS versions; native component compatibility is checked at startup.
+**Requires macOS 26 or later and Apple Silicon.** The same package selects the Dock-based native implementation on macOS 26 and an independent AppKit implementation on macOS 27 and later. Later system versions still require compatibility testing.
 
 ![Launcheer app grid](assets/launcheer-preview.png)
 
-*Launcheer app grid.*
+*Launcheer app grid using the macOS 26 native implementation.*
 
 ## Features
 
@@ -83,7 +83,9 @@ No. It runs as a separate app. The main grid keeps the Dock visible; opening a f
 
 ### Does it support every Mac and macOS version?
 
-Launcheer targets **macOS 26.0 or later on Apple Silicon**, using the same installer across versions. It checks and initializes the native components on your Mac rather than requiring the build machine’s Dock version. The same GitHub-built app has passed headless native-component compatibility checks on **macOS 26.2 and 26.6.2**. This does not verify every macOS version or replace interface testing. Intel is not supported. If required system components are unavailable, Launcheer reports an incompatibility.
+Launcheer has a minimum deployment target of **macOS 26.0 on Apple Silicon**. The macOS 26 native path has passed headless native-component compatibility checks with the same GitHub-built app on **macOS 26.2 and 26.6.2**. Intel is not supported.
+
+macOS 27 removed the legacy Launchpad engine from Dock. Launcheer selects its independent AppKit renderer on macOS 27 and later without loading that engine. Renderer selection and the packaged app's headless startup check passed on **macOS 27.2.1**. This path has not been visually checked; headless checks do not verify appearance, interaction, or frame rate. Compatibility with every later macOS release is not guaranteed.
 
 ### Why does the background differ from my desktop?
 

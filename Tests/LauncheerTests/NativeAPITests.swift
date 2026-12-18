@@ -4,7 +4,9 @@ import ObjectiveC
 import Testing
 
 struct NativeAPITests {
-    @Test func hostCallsMatchTheInstalledNativeClasses() throws {
+    @Test(.enabled(if: ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 26,
+                   "The Dock renderer is used only on macOS 26."))
+    func hostCallsMatchTheInstalledNativeClasses() throws {
         let image = dlopen("/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock", RTLD_LAZY | RTLD_LOCAL)
         try #require(image != nil)
         let methods = [

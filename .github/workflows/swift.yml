@@ -110,13 +110,14 @@ jobs:
           cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
           ## 安装
 
-          面向 macOS 26 及以上的 Apple Silicon Mac。打开 DMG，双击 `Install Launcheer.pkg`，按 macOS 安装器提示确认并授权。
+          Apple Silicon 版本，最低 macOS 26。
+          打开 DMG，双击 `Install Launcheer.pkg`，按 macOS 安装器提示确认并授权。
           安装器会要求退出正在运行的 Launcheer，将应用安装到当前系统盘的 `/Applications`；布局和偏好会保留。
           无需终端命令，安装流程不要求重启。完成后手动打开“应用程序”中的 Launcheer。
 
-          同一个安装包在运行时初始化本机 Dock 原生组件，不绑定构建机的 Dock UUID 或函数偏移。
-          已验证的无界面原生组件兼容检查范围见仓库 README。
-          其他系统版本和完整界面交互仍需实际验证。
+          同一个安装包按系统版本自动选择：macOS 26 保留 Dock 原生实现；macOS 27 及以上使用独立 AppKit 实现。
+          macOS 26 的原生路径不绑定构建机的 Dock UUID 或函数偏移；macOS 27 的独立路径不加载 Dock 内核。
+          已验证范围见仓库 README；无界面检查不等于界面或性能验证，后续系统版本仍需实际验证。
 
           PKG 未签名，内含 ad-hoc 签名的 App，未经过 Developer ID 签名和 Apple 公证。
           首次下载仍可能需要系统明确允许；安装器不绕过 macOS 安全检查。
